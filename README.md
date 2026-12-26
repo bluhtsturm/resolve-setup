@@ -18,7 +18,7 @@ Blackmagic unterstützt offiziell nur Rocky Linux. Unter Debian scheitert Resolv
 | 4 | Verschiebt die mitgelieferte GLib-Familie nach `libs/disabled/`, prüft mit `ldd -r` und verschiebt auch das mitgelieferte libc++, falls Symbole ungelöst bleiben |
 | 5 | Prüft OpenCL über Mesa/Rusticl |
 | 6 | Schreibt `/usr/local/bin/resolve` — einen Wrapper, der `RUSTICL_ENABLE` und `QT_QPA_PLATFORM` setzt |
-| 7 | Kopiert die Desktop-Datei nach `~/.local/share/applications`, biegt `Exec=` auf den Wrapper um und schaltet `DBusActivatable` ab |
+| 7 | Kopiert die Desktop-Datei nach `~/.local/share/applications`, biegt `Exec=` auf den Wrapper um und schaltet `DBusActivatable` ab. Eine vorhandene eigene Fassung wird vorher gesichert |
 
 **Warum der Wrapper nötig ist.** Rusticl meldet keine OpenCL-Geräte, solange `RUSTICL_ENABLE` nicht gesetzt ist. Die Variable in die `.bashrc` zu schreiben reicht nicht — das Anwendungsmenü liest deine Shell-Konfiguration nicht. Genau daher der typische Effekt: aus dem Terminal startet Resolve mit GPU, über das Menü mit leerer Liste. `DBusActivatable=true` hat denselben Effekt aus anderer Richtung: damit startet der Session-Bus die Anwendung direkt und `Exec=` wird komplett ignoriert.
 
@@ -54,7 +54,7 @@ Oder die Datei direkt angeben:
 |---|---|
 | `--dry-run` | Zeigt jede Aktion, ändert nichts |
 | `--check` | Prüft den Zustand, ändert nichts |
-| `--undo` | Entfernt Wrapper und Menüeintrag (deinstalliert Resolve **nicht**) |
+| `--undo` | Entfernt Wrapper und Menüeintrag und holt zurück, was vorher dort lag (deinstalliert Resolve **nicht**) |
 | `--restore-libs` | Holt die verschobenen Bibliotheken nach `/opt/resolve/libs` zurück |
 | `--skip-deps` | Überspringt die Paketinstallation |
 | `--skip-install` | Nur konfigurieren, nach einem selbst eingespielten Update |
@@ -76,7 +76,7 @@ Der Installer stellt seine mitgelieferten Bibliotheken wieder her und überschre
 ./resolve-setup.de.sh --check
 ```
 
-Bei laufendem Resolve liest das direkt `/proc/<pid>/environ` und sagt dir, ob `RUSTICL_ENABLE` wirklich im Prozess angekommen ist. Das ist der einzige Test, der zählt — alles andere ist Vermutung.
+Bei laufendem Resolve liest das direkt `/proc/<pid>/environ` und sagt dir, ob `RUSTICL_ENABLE` und `QT_QPA_PLATFORM` mit den richtigen Werten im Prozess angekommen sind. Das ist der einzige Test, der zählt — alles andere ist Vermutung.
 
 In Resolve: **Preferences → System → Memory and GPU**. Die GPU muss dort auftauchen.
 
@@ -106,7 +106,7 @@ sudo mv /opt/resolve/libs/libOpenCL.so* /opt/resolve/libs/disabled/
 /usr/local/bin/resolve
 ```
 
-Ein `symbol lookup error` mit libpango oder libc++ heißt, dass eine mitgelieferte Bibliothek noch eine System-Bibliothek verdeckt. `--check` führt `ldd -r` aus und meldet ungelöste Symbole.
+Ein `symbol lookup error` mit libpango oder libc++ heißt, dass eine mitgelieferte Bibliothek noch eine System-Bibliothek verdeckt. `--check` führt `ldd -r` aus und meldet ungelöste Symbole und fehlende Bibliotheken.
 
 **Wayland.** Resolve läuft nicht nativ unter Wayland. Der Wrapper setzt `QT_QPA_PLATFORM=xcb` und schickt es damit über Xwayland (das Paket `xwayland` installiert das Skript mit). Eine X11-Sitzung ist der zuverlässige Weg.
 
@@ -118,16 +118,16 @@ ffmpeg -i in.mp4 -c:v dnxhd -profile:v dnxhr_hq -c:a pcm_s16le -pix_fmt yuv422p 
 
 ## Was am System verändert wird
 
-- `/opt/resolve/libs/disabled/` — die verschobenen Bibliotheken (rückgängig mit `--restore-libs`)
-- `/usr/local/bin/resolve` — der Wrapper
+- `/opt/resolve/libs/disabled/` — die verschobenen Bibliotheken (rückgängig mit `--restore-libs`; hat ein Update inzwischen neuere Dateien installiert, bleiben die aktiv und die alten in `disabled/`)
+- `/usr/local/bin/resolve` — der Wrapper; lag dort schon etwas Eigenes, bleibt es als `/usr/local/bin/resolve.resolve-setup-backup` erhalten
 - `~/.local/share/applications/*.desktop` — dein Menüeintrag; die Systemdatei unter `/usr/share/applications` wird **nie** verändert
 - `~/.local/share/resolve-setup/backups/` — frühere Fassungen deiner Desktop-Datei
 
-`--undo` nimmt Wrapper und Menüeintrag zurück. Resolve selbst bleibt unangetastet und wird mit `/opt/resolve/installer -u` deinstalliert.
+`--undo` nimmt Wrapper und Menüeintrag zurück und stellt deine frühere Fassung wieder her, falls es eine gab. Bearbeitete Einträge landen in den Sicherungen statt im Nichts. Stammt der Starter unter `/usr/local/bin/resolve` nicht von diesem Skript, bleiben er und die Menüeinträge, die ihn benutzen, unangetastet. Resolve selbst bleibt unangetastet und wird mit `/opt/resolve/installer -u` deinstalliert.
 
 ## Reichweite und Tests
 
-Entwickelt und benutzt unter Debian Testing mit einem **Ryzen 7 7735HS / Radeon 680M** (RDNA2, gfx1035) unter Budgie. Die Logik des Skripts selbst — Installer-Erkennung, Entpacken, Bibliotheksbehandlung inklusive libc++-Fallback, Wrapper, Desktop-Anpassung, `--check`, `--undo`, `--restore-libs`, wiederholte Läufe — ist gegen eine nachgebaute Installation getestet. Shellcheck-sauber auf `style`-Ebene.
+Entwickelt und benutzt unter Debian Testing mit einem **Ryzen 7 7735HS / Radeon 680M** (RDNA2, gfx1035) unter Budgie. Die Logik des Skripts selbst — Installer-Erkennung, Entpacken, Bibliotheksbehandlung inklusive libc++-Fallback, Wrapper, Desktop-Anpassung, `--check`, `--undo`, `--restore-libs`, wiederholte Läufe — ist gegen eine nachgebaute Installation getestet: `python3 tests/test_resolve_setup.py`, als normaler Benutzer. Shellcheck-sauber auf `style`-Ebene.
 
 Nicht getestet: andere AMD-Generationen, Intel-GPUs (`--gpu-driver iris` ist plausibel, aber unverifiziert), andere Desktop-Umgebungen, andere Distributionen. RDNA2 über Rusticl ist der gut dokumentierte Weg; ältere GCN-Karten und RDNA4 haben eigene Probleme. Rückmeldungen von anderer Hardware sind willkommen.
 
@@ -160,7 +160,7 @@ Blackmagic only supports Rocky Linux. On Debian, Resolve fails in three predicta
 | 4 | Moves the bundled GLib family to `libs/disabled/`, verifies with `ldd -r`, and moves the bundled libc++ too if unresolved symbols remain |
 | 5 | Verifies OpenCL through Mesa/Rusticl |
 | 6 | Writes `/usr/local/bin/resolve`, a wrapper that sets `RUSTICL_ENABLE` and `QT_QPA_PLATFORM` |
-| 7 | Copies the desktop file to `~/.local/share/applications`, points `Exec=` at the wrapper and disables `DBusActivatable` |
+| 7 | Copies the desktop file to `~/.local/share/applications`, points `Exec=` at the wrapper and disables `DBusActivatable`. A version of your own is backed up first |
 
 **Why the wrapper matters.** Rusticl advertises no OpenCL devices unless `RUSTICL_ENABLE` is set. Setting it in `.bashrc` is not enough — the desktop menu does not read your shell config. That is why Resolve starts fine from a terminal and shows an empty GPU list from the menu. `DBusActivatable=true` matters for the same reason: with it, the session bus launches the app directly and `Exec=` is ignored entirely.
 
@@ -196,7 +196,7 @@ Do **not** run it with `sudo` — it calls sudo itself, and as root the menu ent
 |---|---|
 | `--dry-run` | Show every action, change nothing |
 | `--check` | Inspect the current state, change nothing |
-| `--undo` | Remove the wrapper and your menu entry (does **not** uninstall Resolve) |
+| `--undo` | Remove the wrapper and the menu entry and bring back what was there before (does **not** uninstall Resolve) |
 | `--restore-libs` | Move the disabled libraries back into `/opt/resolve/libs` |
 | `--skip-deps` | Skip package installation |
 | `--skip-install` | Only configure; use after an update you installed yourself |
@@ -218,7 +218,7 @@ The installer restores its bundled libraries and overwrites the system desktop f
 ./resolve-setup.sh --check
 ```
 
-With Resolve running, this reads `/proc/<pid>/environ` directly and tells you whether `RUSTICL_ENABLE` actually reached the process. That is the only test that counts — everything else is inference.
+With Resolve running, this reads `/proc/<pid>/environ` directly and tells you whether `RUSTICL_ENABLE` and `QT_QPA_PLATFORM` actually reached the process with the right values. That is the only test that counts — everything else is inference.
 
 In Resolve: **Preferences → System → Memory and GPU**. The GPU must be listed.
 
@@ -248,7 +248,7 @@ sudo mv /opt/resolve/libs/libOpenCL.so* /opt/resolve/libs/disabled/
 /usr/local/bin/resolve
 ```
 
-A `symbol lookup error` naming libpango or libc++ means a bundled library is still shadowing a system one. `--check` runs `ldd -r` and reports unresolved symbols.
+A `symbol lookup error` naming libpango or libc++ means a bundled library is still shadowing a system one. `--check` runs `ldd -r` and reports unresolved symbols and missing libraries.
 
 **Wayland.** Resolve does not run on native Wayland. The wrapper sets `QT_QPA_PLATFORM=xcb`, which routes it through Xwayland (the script installs the `xwayland` package). An X11 session is the reliable option.
 
@@ -260,16 +260,16 @@ ffmpeg -i in.mp4 -c:v dnxhd -profile:v dnxhr_hq -c:a pcm_s16le -pix_fmt yuv422p 
 
 ## What it changes on your system
 
-- `/opt/resolve/libs/disabled/` — bundled libraries moved here (reversible with `--restore-libs`)
-- `/usr/local/bin/resolve` — the wrapper
+- `/opt/resolve/libs/disabled/` — bundled libraries moved here (reversible with `--restore-libs`; if an update has installed newer files since, those stay active and the old ones stay in `disabled/`)
+- `/usr/local/bin/resolve` — the wrapper; if you already had something there, it is kept as `/usr/local/bin/resolve.resolve-setup-backup`
 - `~/.local/share/applications/*.desktop` — your menu entry; the system file under `/usr/share/applications` is **never** modified
 - `~/.local/share/resolve-setup/backups/` — previous versions of your desktop file
 
-`--undo` reverses the wrapper and the menu entry. Resolve itself is untouched; uninstall it with `/opt/resolve/installer -u`.
+`--undo` reverses the wrapper and the menu entry and restores your earlier version if there was one. Edited entries end up in the backups rather than being lost. If the launcher at `/usr/local/bin/resolve` does not come from this script, it is left alone together with the menu entries that use it. Resolve itself is untouched; uninstall it with `/opt/resolve/installer -u`.
 
 ## Scope and testing
 
-Developed and used on Debian Testing with a **Ryzen 7 7735HS / Radeon 680M** (RDNA2, gfx1035) under Budgie. The script's own logic — installer discovery, archive extraction, library handling including the libc++ fallback, wrapper, desktop patching, `--check`, `--undo`, `--restore-libs`, idempotent re-runs — is tested against a mock installation. Shellcheck-clean at `style` level.
+Developed and used on Debian Testing with a **Ryzen 7 7735HS / Radeon 680M** (RDNA2, gfx1035) under Budgie. The script's own logic — installer discovery, archive extraction, library handling including the libc++ fallback, wrapper, desktop patching, `--check`, `--undo`, `--restore-libs`, idempotent re-runs — is tested against a mock installation: `python3 tests/test_resolve_setup.py`, as a normal user. Shellcheck-clean at `style` level.
 
 Untested elsewhere: other AMD generations, Intel GPUs (`--gpu-driver iris` is plausible but unverified), other desktop environments, other distributions. RDNA2 through Rusticl is the well-documented path; older GCN cards and RDNA4 have their own problems. Reports from other hardware are welcome.
 
